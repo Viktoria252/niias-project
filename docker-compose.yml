@@ -3,7 +3,7 @@ version: '3.8'
 services:
   # ЯДРО
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama: latest
     container_name: niias-ollama
     volumes:
       - ollama_models:/root/.ollama
