@@ -1,9 +1,6 @@
-version: '3.8'
-
 services:
-  # ЯДРО
   ollama:
-    image: ollama/ollama: latest
+    image: ollama/ollama:latest
     container_name: niias-ollama
     volumes:
       - ollama_models:/root/.ollama
@@ -29,7 +26,6 @@ services:
     networks:
       - niias-network
 
-  #  ИНТЕРФЕЙС
   frontend:
     build:
       context: ./frontend
@@ -43,7 +39,7 @@ services:
     image: nginx:alpine
     container_name: niias-nginx
     ports:
-      - "80:80" # Единственный порт, открытый наружу
+      - "80:80"
     volumes:
       - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
@@ -60,4 +56,3 @@ networks:
 volumes:
   ollama_models:
   db_data:
-
