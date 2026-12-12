@@ -114,8 +114,75 @@ def analyze_document(app_id: int, db: Session = Depends(get_db)):
     return {"ai_data": ai_results}
 
 # Заглушка RAG и Ollama
-OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://ollama:11434")
+# OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://ollama:11434")
+#
+# class QueryRequest(BaseModel):
+#     query: str
+#     limit: int = 3
 
-class QueryRequest(BaseModel):
+class AskRequest(BaseModel):
     query: str
-    limit: int = 3
+    top_k: int = 3
+
+
+@app.post("/api/ask")
+async def ask_question(request: AskRequest):
+    # 1. Векторизуем вопрос пользователя
+    query_vector = await get_embedding(request.query)
+
+    # 2. Ищем в LanceDB
+    try:
+        table = db_lance.open_table("knowledge_base")
+        # Берем в 3 раза больше результатов, чтобы потом отфильтровать по приоритету
+        raw_results = table.search(query_vector).limit(request.top_k * 3).to_pandas()
+
+        if raw_results.empty:
+            return {"answer": "В базе знаний пока нет документов для ответа.", "sources": []}
+
+        # 3. Приоритизация (Чем меньше _distance, тем лучше. Делим на приоритет, чтобы повысить шансы важных док-ов)
+        # Защита от деления на ноль, если приоритет вдруг 0
+        raw_results['priority'] = raw_results['priority'].replace(0, 1)
+        raw_results['weighted_score'] = raw_results['_distance'] / raw_results['priority']
+
+        # Сортируем по взвешенному скору и берем top_k
+        results = raw_results.sort_values('weighted_score').head(request.top_k)
+
+        # 4. Формируем контекст
+        context = "\n\n".join(results["text"].tolist())
+        sources = results["source"].unique().tolist()
+
+    except Exception as e:
+        return {"answer": f"Ошибка поиска в базе знаний: {str(e)}", "sources": []}
+
+    # 5. Формируем промпт
+    prompt = f"""Ты — ассистент диспетчера РЖД. Ответь на вопрос пользователя, опираясь ТОЛЬКО на предоставленный контекст.
+Если в контексте нет ответа, скажи, что информации нет.
+
+КОНТЕКСТ:
+{context}
+
+ВОПРОС: {request.query}
+ОТВЕТ:"""
+
+    # 6. Отправляем в Qwen
+    async with httpx.AsyncClient() as client:
+        response = await client.post(
+            f"{OLLAMA_HOST}/api/generate",
+            json={
+                "model": "qwen2.5:3b",
+                "prompt": prompt,
+                "stream": False,
+                "options": {"temperature": 0.1}
+            },
+            timeout=180.0
+        )
+
+        if response.status_code != 200:
+            raise HTTPException(status_code=500, detail="Ошибка генерации ответа")
+
+        answer = response.json()["response"].strip()
+
+    return {
+        "answer": answer,
+        "sources": sources
+    }

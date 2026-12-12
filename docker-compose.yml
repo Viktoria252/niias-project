@@ -20,6 +20,7 @@ services:
     container_name: niias-backend
     volumes:
       - db_data:/app/data
+      - ./documents:/app/documents
     environment:
       - OLLAMA_HOST=http://ollama:11434
     depends_on:
